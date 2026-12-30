@@ -1,0 +1,5 @@
+streamlit
+google-genai
+httpx2
+python-dotenv
+pytest
