@@ -1,12 +1,11 @@
 # AI Decision Justification Tracker
 
-The Vercel-ready app is a FastAPI service with a responsive browser UI in
-`backend/`. It stores records in PostgreSQL, protects the workspace with a
+The Vercel-ready app is a Vite static UI in `frontend/` and a FastAPI service
+in `backend/`. It stores records in PostgreSQL, protects API operations with a
 shared app password, and can request retrospective Gemini analysis.
 
 The original Streamlit app in `app.py` remains available for local use. It
-uses a separate SQLite database and does not share records with the Vercel
-app.
+uses a separate SQLite database and does not share records with the Vercel app.
 
 ## Features
 
@@ -21,18 +20,20 @@ app.
 
 ## Run locally
 
-From PowerShell at the repository root:
+Install the frontend dependencies, then run both Vercel services from the
+repository root. `vercel dev --local` does not need a linked Vercel project;
+provide the app's local environment variables in the same shell:
 
 ```powershell
-Push-Location backend
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+Push-Location frontend
+npm.cmd install
+Pop-Location
 $env:DATABASE_URL = "sqlite+pysqlite:///./local-dev.db"
 $env:APP_PASSWORD = "replace-with-a-long-random-password"
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+npx.cmd --yes vercel dev --local
 ```
 
-Open `http://127.0.0.1:8000`. The app creates its local development tables on
+Open `http://localhost:3000`. The app creates its local development tables on
 startup. Set `GEMINI_API_KEY` (and optionally `GEMINI_API_KEY_2`) in the
 environment to enable analysis. Do not commit credentials.
 
@@ -77,10 +78,11 @@ records to migrate.
 1. Push this repository to GitHub. Do not commit `.env`, database files, or
    generated local data.
 2. In Vercel, choose **Add New → Project** and import the repository.
-3. Keep the project **Root Directory** at the repository root. The root
-   `pyproject.toml` explicitly points Vercel to
-   `backend.app.main:app`; root `requirements.txt` installs the backend
-   dependencies from `backend/requirements.txt`.
+3. Keep the project **Root Directory** at the repository root. Vercel builds
+   the Vite UI and FastAPI backend as separate services using `vercel.json`.
+   The `app` service is public at `/`; the `backend` service is public only
+   through `/api/*`. The UI calls that public same-origin path, so there are no
+   service-to-service bindings and neither service is internal.
 4. In **Settings → Environment Variables**, add:
    - `DATABASE_URL`: the managed PostgreSQL connection string.
    - `APP_PASSWORD`: a strong, private password for the browser UI and API.
@@ -89,7 +91,8 @@ records to migrate.
    - `GEMINI_MODEL`: optional; defaults to `gemini-3.5-flash-lite`.
 5. Apply variables to **Production** and **Preview** as needed. Do not paste
    credentials into source files or share them in chat.
-6. Deploy. Visit `/health` to check the service and `/docs` to inspect the API.
+6. Deploy. Visit `/api/health` to check the backend and `/api/docs` to inspect
+   the API.
    Visit the deployment root to open the app and sign in with `APP_PASSWORD`.
 7. Test creating a decision, adding an outcome, reviewing the calculated
    difference, and reopening history. Confirm the records remain after a
@@ -116,7 +119,7 @@ dedicated disposable test database.
 
 ## Original Streamlit app
 
-`app.py` remains a local Streamlit version using SQLite. It is not the Vercel
-entrypoint, and its SQLite data is separate from the FastAPI/PostgreSQL app.
-To install dependencies for the legacy local Streamlit version, use
-`requirements-streamlit.txt`.
+`app.py` remains a local Streamlit version using SQLite. It is not a Vercel
+service, and its SQLite data is separate from the FastAPI/PostgreSQL app.
+Install its separate dependencies with
+`python -m pip install -r requirements-streamlit.txt` before running it.

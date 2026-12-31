@@ -289,7 +289,7 @@
         });
       }
       async function loadWorkspace() {
-        const decisions = await api("/decisions");
+        const decisions = await api("/api/decisions");
         state.decisions = decisions;
         byId("login-view").classList.add("hidden");
         byId("workspace").classList.remove("hidden");
@@ -414,7 +414,7 @@
         button.disabled = true;
         button.textContent = "Analyzing…";
         try {
-          await api(`/decisions/${id}/analysis`, { method: "POST" });
+          await api(`/api/decisions/${id}/analysis`, { method: "POST" });
           await loadWorkspace();
           setView("history");
         } catch (error) {
@@ -468,7 +468,7 @@
         const submit = event.submitter;
         submit.disabled = true;
         try {
-          await api("/decisions", {
+          await api("/api/decisions", {
             method: "POST",
             body: JSON.stringify({
               title: byId("title").value,
@@ -510,7 +510,7 @@
         const submit = event.submitter;
         submit.disabled = true;
         try {
-          await api(`/decisions/${id}/outcomes`, {
+          await api(`/api/decisions/${id}/outcomes`, {
             method: "POST",
             body: JSON.stringify({
               outcome_date: byId("outcome-date").value,
@@ -521,7 +521,7 @@
           showMessage(byId("outcome-message"), "Outcome saved. Requesting AI analysis…", "success");
           await loadWorkspace();
           try {
-            await api(`/decisions/${id}/analysis`, { method: "POST" });
+            await api(`/api/decisions/${id}/analysis`, { method: "POST" });
             showMessage(byId("outcome-message"), "Outcome and AI analysis saved.", "success");
           } catch (error) {
             showMessage(byId("history-message"), `Outcome saved. ${error.message}`, "error");

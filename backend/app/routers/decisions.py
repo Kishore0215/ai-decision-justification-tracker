@@ -23,7 +23,7 @@ from ..schemas import (
 
 
 router = APIRouter(
-    prefix="/decisions",
+    prefix="/api/decisions",
     tags=["decisions"],
     dependencies=[Depends(require_app_password)],
 )

@@ -1,10 +1,9 @@
 import logging
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import AsyncIterator
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from .database import Base, engine
@@ -12,7 +11,6 @@ from .routers.decisions import router as decisions_router
 
 
 logger = logging.getLogger(__name__)
-INDEX_FILE = Path(__file__).parent / "static" / "index.html"
 
 
 @asynccontextmanager
@@ -26,16 +24,14 @@ app = FastAPI(
     description="Record business decisions and learn from measured outcomes.",
     version="1.0.0",
     lifespan=lifespan,
+    docs_url="/api/docs",
+    openapi_url="/api/openapi.json",
+    redoc_url=None,
 )
 app.include_router(decisions_router)
 
 
-@app.get("/", include_in_schema=False)
-def home() -> FileResponse:
-    return FileResponse(INDEX_FILE, media_type="text/html")
-
-
-@app.get("/health", tags=["health"])
+@app.get("/api/health", tags=["health"])
 def health() -> dict[str, str]:
     return {"status": "ok"}
 

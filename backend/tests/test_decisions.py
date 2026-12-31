@@ -34,7 +34,9 @@ def valid_decision_payload() -> dict[str, object]:
 
 
 def test_create_list_view_and_add_correction_note(client) -> None:
-    create_response = client.post("/decisions", json=valid_decision_payload())
+    create_response = client.post(
+        "/api/decisions", json=valid_decision_payload()
+    )
 
     assert create_response.status_code == 201
     created = create_response.json()
@@ -45,23 +47,23 @@ def test_create_list_view_and_add_correction_note(client) -> None:
     assert created["known_risks"][0]["text"].startswith("Delivery costs")
     assert created["correction_notes"] == []
 
-    list_response = client.get("/decisions")
+    list_response = client.get("/api/decisions")
     assert list_response.status_code == 200
     assert [item["id"] for item in list_response.json()] == [decision_id]
 
-    detail_response = client.get(f"/decisions/{decision_id}")
+    detail_response = client.get(f"/api/decisions/{decision_id}")
     assert detail_response.status_code == 200
     assert detail_response.json()["expected_metric_name"] == "weekly orders"
 
     note_response = client.post(
-        f"/decisions/{decision_id}/correction-notes",
+        f"/api/decisions/{decision_id}/correction-notes",
         json={"note_date": "2026-10-15", "text": "The launch date moved by one week."},
     )
     assert note_response.status_code == 201
     assert note_response.json()["note_date"] == "2026-10-15"
     assert note_response.json()["decision_id"] == decision_id
 
-    updated_detail = client.get(f"/decisions/{decision_id}").json()
+    updated_detail = client.get(f"/api/decisions/{decision_id}").json()
     assert updated_detail["correction_notes"][0]["text"] == (
         "The launch date moved by one week."
     )
@@ -70,7 +72,7 @@ def test_create_list_view_and_add_correction_note(client) -> None:
 def test_unauthenticated_api_request_is_rejected(client) -> None:
     client.headers.pop("Authorization")
 
-    response = client.get("/decisions")
+    response = client.get("/api/decisions")
 
     assert response.status_code == 401
     assert response.json()["detail"] == "Enter the app password to continue."
@@ -78,11 +80,11 @@ def test_unauthenticated_api_request_is_rejected(client) -> None:
 
 def test_record_outcome_calculates_variance_and_rejects_duplicate(client) -> None:
     decision_id = client.post(
-        "/decisions", json=valid_decision_payload()
+        "/api/decisions", json=valid_decision_payload()
     ).json()["id"]
 
     response = client.post(
-        f"/decisions/{decision_id}/outcomes",
+        f"/api/decisions/{decision_id}/outcomes",
         json={
             "outcome_date": "2026-11-01",
             "actual_value": "100",
@@ -97,7 +99,7 @@ def test_record_outcome_calculates_variance_and_rejects_duplicate(client) -> Non
     assert Decimal(outcome["percentage_difference"]) == Decimal("25")
 
     duplicate = client.post(
-        f"/decisions/{decision_id}/outcomes",
+        f"/api/decisions/{decision_id}/outcomes",
         json={"outcome_date": "2026-11-02", "actual_value": "100"},
     )
     assert duplicate.status_code == 409
@@ -107,10 +109,10 @@ def test_analysis_saves_ai_result_without_changing_decision(
     client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     decision_id = client.post(
-        "/decisions", json=valid_decision_payload()
+        "/api/decisions", json=valid_decision_payload()
     ).json()["id"]
     client.post(
-        f"/decisions/{decision_id}/outcomes",
+        f"/api/decisions/{decision_id}/outcomes",
         json={"outcome_date": "2026-11-01", "actual_value": "100"},
     )
     monkeypatch.setattr(
@@ -122,7 +124,7 @@ def test_analysis_saves_ai_result_without_changing_decision(
         ),
     )
 
-    response = client.post(f"/decisions/{decision_id}/analysis")
+    response = client.post(f"/api/decisions/{decision_id}/analysis")
 
     assert response.status_code == 200
     assert response.json()["outcome"]["ai_analysis"].startswith(
@@ -137,15 +139,15 @@ def test_analysis_failure_keeps_saved_outcome(
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY_2", raising=False)
     decision_id = client.post(
-        "/decisions", json=valid_decision_payload()
+        "/api/decisions", json=valid_decision_payload()
     ).json()["id"]
     client.post(
-        f"/decisions/{decision_id}/outcomes",
+        f"/api/decisions/{decision_id}/outcomes",
         json={"outcome_date": "2026-11-01", "actual_value": "100"},
     )
 
-    response = client.post(f"/decisions/{decision_id}/analysis")
-    saved = client.get(f"/decisions/{decision_id}").json()
+    response = client.post(f"/api/decisions/{decision_id}/analysis")
+    saved = client.get(f"/api/decisions/{decision_id}").json()
 
     assert response.status_code == 503
     assert "outcome is saved" in response.json()["detail"]
@@ -219,7 +221,7 @@ def test_sqlite_migration_preserves_decision_and_outcome(client, tmp_path) -> No
     assert migrate(sqlite_path, apply=False) == 1
     assert migrate(sqlite_path, apply=True) == 1
 
-    migrated = client.get("/decisions/1").json()
+    migrated = client.get("/api/decisions/1").json()
     assert migrated["title"] == decision["title"]
     assert migrated["outcome"]["actual_value"] == "100.000000"
     assert migrated["outcome"]["difference"] == "20.000000"
@@ -242,14 +244,14 @@ def test_invalid_decision_returns_validation_error(
     payload = valid_decision_payload()
     payload[field] = invalid_value
 
-    response = client.post("/decisions", json=payload)
+    response = client.post("/api/decisions", json=payload)
 
     assert response.status_code == 422
     assert "detail" in response.json()
 
 
 def test_missing_decision_returns_404(client) -> None:
-    response = client.get("/decisions/999999")
+    response = client.get("/api/decisions/999999")
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Decision not found."
@@ -257,7 +259,7 @@ def test_missing_decision_returns_404(client) -> None:
 
 def test_correction_note_for_missing_decision_returns_404(client) -> None:
     response = client.post(
-        "/decisions/999999/correction-notes",
+        "/api/decisions/999999/correction-notes",
         json={"note_date": "2026-10-15", "text": "Correction note."},
     )
 
@@ -272,7 +274,7 @@ def test_database_failure_returns_safe_503(client, monkeypatch) -> None:
 
     monkeypatch.setitem(app.dependency_overrides, get_db, failing_database)
 
-    response = client.get("/decisions")
+    response = client.get("/api/decisions")
 
     assert response.status_code == 503
     assert response.json()["detail"] == (
