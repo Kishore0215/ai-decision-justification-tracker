@@ -1,11 +1,8 @@
 # AI Decision Justification Tracker
 
-The Vercel-ready app is a Vite static UI in `frontend/` and a FastAPI service
-in `backend/`. It stores records in PostgreSQL, protects API operations with a
-shared app password, and can request retrospective Gemini analysis.
-
-The original Streamlit app in `app.py` remains available for local use. It
-uses a separate SQLite database and does not share records with the Vercel app.
+The root `app.py` is the Streamlit app and is the simplest deployment target.
+The repository also contains a separate Vite/FastAPI version for Vercel; its
+PostgreSQL records are not shared with the Streamlit app.
 
 ## Features
 
@@ -16,26 +13,41 @@ uses a separate SQLite database and does not share records with the Vercel app.
 - Request or retry Gemini analysis. Analysis distinguishes recorded facts,
   assumptions, possible explanations, lessons, suggestions, and unknowns.
 - Review saved decision and outcome history.
-- Protect API operations with the `APP_PASSWORD` environment variable.
+- Protect the Vercel API with the `APP_PASSWORD` environment variable.
 
-## Run locally
+## Run Streamlit locally
 
-Install the frontend dependencies, then run both Vercel services from the
-repository root. `vercel dev --local` does not need a linked Vercel project;
-provide the app's local environment variables in the same shell:
+From PowerShell at the repository root:
 
 ```powershell
-Push-Location frontend
-npm.cmd install
-Pop-Location
-$env:DATABASE_URL = "sqlite+pysqlite:///./local-dev.db"
-$env:APP_PASSWORD = "replace-with-a-long-random-password"
-npx.cmd --yes vercel dev --local
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
 ```
 
-Open `http://localhost:3000`. The app creates its local development tables on
-startup. Set `GEMINI_API_KEY` (and optionally `GEMINI_API_KEY_2`) in the
-environment to enable analysis. Do not commit credentials.
+The app stores local records in `decision_tracker.db`. Set `GEMINI_API_KEY`
+(and optionally `GEMINI_API_KEY_2`) in the environment or local `.env` to
+enable analysis. Do not commit credentials.
+
+## Deploy the Streamlit app
+
+1. Open [Streamlit Community Cloud](https://share.streamlit.io), choose
+   **Create app**, and connect this GitHub repository.
+2. Select branch `main` and set the app file path to `app.py`.
+3. In the app's **Advanced settings → Secrets**, add the Gemini values you
+   want to use, for example:
+
+   ```toml
+   GEMINI_API_KEY = "your-key"
+   GEMINI_API_KEY_2 = "optional-backup-key"
+   GEMINI_MODEL = "gemini-3.5-flash-lite"
+   ```
+
+4. Deploy the app. Streamlit Cloud installs the root `requirements.txt`.
+
+The SQLite database is local to the app container and is not durable across
+restarts or redeployments. Do not expect records from your computer's
+`decision_tracker.db` to appear in the cloud app. Use a managed database for
+persistent production records.
 
 ## Prepare PostgreSQL and migrate existing data
 
@@ -73,7 +85,7 @@ the target already has a conflicting decision ID. The SQLite file is opened
 read-only and is not modified. Skip these commands if you have no existing
 records to migrate.
 
-## Deploy on Vercel
+## Deploy the separate Vite/FastAPI app on Vercel
 
 1. Push this repository to GitHub. Do not commit `.env`, database files, or
    generated local data.
@@ -116,10 +128,3 @@ Pop-Location
 If `TEST_DATABASE_URL` is set, tests refuse to drop tables unless
 `ALLOW_TEST_DATABASE_RESET=1` is also set. Only enable that flag for a
 dedicated disposable test database.
-
-## Original Streamlit app
-
-`app.py` remains a local Streamlit version using SQLite. It is not a Vercel
-service, and its SQLite data is separate from the FastAPI/PostgreSQL app.
-Install its separate dependencies with
-`python -m pip install -r requirements-streamlit.txt` before running it.

@@ -14,6 +14,7 @@ from google import genai
 from google.genai.errors import APIError
 from httpx2 import RequestError
 from streamlit_js_eval import streamlit_js_eval
+from streamlit.errors import StreamlitSecretNotFoundError
 
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -601,18 +602,31 @@ Decision and outcome evidence:
 """.strip()
 
 
+def configured_value(name: str, default: str = "") -> str:
+    try:
+        secret = st.secrets.get(name)
+    except StreamlitSecretNotFoundError:
+        secret = None
+    if isinstance(secret, str) and secret.strip():
+        return secret
+    return os.getenv(name, default)
+
+
 def generate_ai_analysis(decision: dict[str, Any]) -> str:
     api_keys = [
         (name, value.strip())
         for name in ("GEMINI_API_KEY", "GEMINI_API_KEY_2")
-        if (value := os.getenv(name)) and value.strip()
+        if (value := configured_value(name)) and value.strip()
     ]
     if not api_keys:
         raise GeminiAnalysisError(
-            "Set GEMINI_API_KEY or GEMINI_API_KEY_2 in your local .env file."
+            "Set GEMINI_API_KEY or GEMINI_API_KEY_2 in Streamlit secrets or "
+            "your local environment."
         )
 
-    configured_model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip()
+    configured_model = configured_value(
+        "GEMINI_MODEL", DEFAULT_GEMINI_MODEL
+    ).strip()
     if configured_model == "gemini-2.5-flash":
         configured_model = DEFAULT_GEMINI_MODEL
     if configured_model not in LIGHT_GEMINI_MODELS:

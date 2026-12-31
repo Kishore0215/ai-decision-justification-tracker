@@ -12,6 +12,7 @@ from app import (
     DRAFT_TTL,
     MAX_DRAFT_BYTES,
     calculate_difference,
+    configured_value,
     create_decision,
     decode_browser_draft,
     encode_browser_draft,
@@ -245,6 +246,17 @@ def test_missing_gemini_key_reports_a_clear_error(monkeypatch) -> None:
 
     with pytest.raises(GeminiAnalysisError, match="GEMINI_API_KEY or GEMINI_API_KEY_2"):
         generate_ai_analysis({})
+
+
+def test_streamlit_secret_overrides_environment_value(monkeypatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "environment-key")
+    monkeypatch.setattr(
+        tracker.st,
+        "secrets",
+        {"GEMINI_API_KEY": "streamlit-cloud-key"},
+    )
+
+    assert configured_value("GEMINI_API_KEY") == "streamlit-cloud-key"
 
 
 def test_gemini_uses_only_lite_fallback_after_temporary_error(
