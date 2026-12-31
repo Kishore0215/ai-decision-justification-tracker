@@ -1,6 +1,9 @@
 .env
+.env.local
+.env.*.local
 .venv/
 backend/.venv/
+.vercel/
 __pycache__/
 *.py[cod]
 .pytest_cache/

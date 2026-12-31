@@ -1,22 +1,20 @@
 import os
 from collections.abc import Generator
-from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import URL, make_url
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-load_dotenv(PROJECT_ROOT / ".env")
-
 test_database_url = os.getenv("TEST_DATABASE_URL")
-if not test_database_url:
+if test_database_url and os.getenv("ALLOW_TEST_DATABASE_RESET") != "1":
     raise RuntimeError(
-        "TEST_DATABASE_URL is missing. Add a separate test database URL "
-        "to the project-root .env file."
+        "PostgreSQL tests drop and recreate tables. Set "
+        "ALLOW_TEST_DATABASE_RESET=1 only for a dedicated test database, "
+        "or unset TEST_DATABASE_URL to use the isolated in-memory SQLite test."
     )
+if not test_database_url:
+    test_database_url = "sqlite+pysqlite:///:memory:"
 
 try:
     parsed_test_url = make_url(test_database_url)
@@ -30,11 +28,9 @@ except (TypeError, ValueError):
         "its value."
     ) from None
 
-if not parsed_test_url.drivername.startswith("postgresql"):
-    raise RuntimeError("TEST_DATABASE_URL must use PostgreSQL.")
-
 if (
-    parsed_configured_url is not None
+    parsed_test_url.drivername.startswith("postgresql")
+    and parsed_configured_url is not None
     and parsed_test_url.database == parsed_configured_url.database
     and parsed_test_url.host == parsed_configured_url.host
     and parsed_test_url.port == parsed_configured_url.port
@@ -58,6 +54,8 @@ def reset_test_tables() -> Generator[None, None, None]:
 
 
 @pytest.fixture
-def client() -> Generator[TestClient, None, None]:
+def client(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]:
+    monkeypatch.setenv("APP_PASSWORD", "test-only-app-password")
     with TestClient(app) as test_client:
+        test_client.headers["Authorization"] = "Bearer test-only-app-password"
         yield test_client

@@ -1,3 +1,5 @@
+import json
+import sqlite3
 from datetime import date
 from decimal import Decimal
 
@@ -6,6 +8,8 @@ from sqlalchemy.exc import OperationalError
 
 from app.database import get_db
 from app.main import app
+from app.routers import decisions as decisions_router
+from scripts.migrate_sqlite_to_postgres import migrate
 
 
 def valid_decision_payload() -> dict[str, object]:
@@ -63,6 +67,164 @@ def test_create_list_view_and_add_correction_note(client) -> None:
     )
 
 
+def test_unauthenticated_api_request_is_rejected(client) -> None:
+    client.headers.pop("Authorization")
+
+    response = client.get("/decisions")
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Enter the app password to continue."
+
+
+def test_record_outcome_calculates_variance_and_rejects_duplicate(client) -> None:
+    decision_id = client.post(
+        "/decisions", json=valid_decision_payload()
+    ).json()["id"]
+
+    response = client.post(
+        f"/decisions/{decision_id}/outcomes",
+        json={
+            "outcome_date": "2026-11-01",
+            "actual_value": "100",
+            "notes": "Observed 100 weekly orders.",
+        },
+    )
+
+    assert response.status_code == 201
+    outcome = response.json()["outcome"]
+    assert Decimal(outcome["actual_value"]) == Decimal("100")
+    assert Decimal(outcome["difference"]) == Decimal("20")
+    assert Decimal(outcome["percentage_difference"]) == Decimal("25")
+
+    duplicate = client.post(
+        f"/decisions/{decision_id}/outcomes",
+        json={"outcome_date": "2026-11-02", "actual_value": "100"},
+    )
+    assert duplicate.status_code == 409
+
+
+def test_analysis_saves_ai_result_without_changing_decision(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    decision_id = client.post(
+        "/decisions", json=valid_decision_payload()
+    ).json()["id"]
+    client.post(
+        f"/decisions/{decision_id}/outcomes",
+        json={"outcome_date": "2026-11-01", "actual_value": "100"},
+    )
+    monkeypatch.setattr(
+        decisions_router,
+        "generate_ai_analysis",
+        lambda decision: (
+            "Observed facts: Actual was 20 above expected.\n"
+            "Possible explanations: Unknown — not enough evidence."
+        ),
+    )
+
+    response = client.post(f"/decisions/{decision_id}/analysis")
+
+    assert response.status_code == 200
+    assert response.json()["outcome"]["ai_analysis"].startswith(
+        "Observed facts:"
+    )
+    assert response.json()["title"] == valid_decision_payload()["title"]
+
+
+def test_analysis_failure_keeps_saved_outcome(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY_2", raising=False)
+    decision_id = client.post(
+        "/decisions", json=valid_decision_payload()
+    ).json()["id"]
+    client.post(
+        f"/decisions/{decision_id}/outcomes",
+        json={"outcome_date": "2026-11-01", "actual_value": "100"},
+    )
+
+    response = client.post(f"/decisions/{decision_id}/analysis")
+    saved = client.get(f"/decisions/{decision_id}").json()
+
+    assert response.status_code == 503
+    assert "outcome is saved" in response.json()["detail"]
+    assert saved["outcome"]["actual_value"] == "100.000000"
+    assert saved["outcome"]["ai_analysis"] is None
+
+
+def test_sqlite_migration_preserves_decision_and_outcome(client, tmp_path) -> None:
+    sqlite_path = tmp_path / "legacy.db"
+    with sqlite3.connect(sqlite_path) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE decisions (
+                id INTEGER PRIMARY KEY,
+                title TEXT NOT NULL,
+                decision_date TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                investment_inr REAL,
+                expected_metric_name TEXT NOT NULL,
+                expected_value REAL NOT NULL,
+                unit TEXT NOT NULL,
+                duration_days INTEGER NOT NULL,
+                confidence INTEGER,
+                assumptions_json TEXT NOT NULL,
+                known_risks_json TEXT NOT NULL
+            );
+            CREATE TABLE outcomes (
+                id INTEGER PRIMARY KEY,
+                decision_id INTEGER NOT NULL,
+                outcome_date TEXT NOT NULL,
+                actual_value REAL NOT NULL,
+                notes TEXT NOT NULL,
+                difference REAL NOT NULL,
+                percentage_difference REAL,
+                ai_analysis TEXT
+            );
+            """
+        )
+        decision = valid_decision_payload()
+        connection.execute(
+            """
+            INSERT INTO decisions (
+                id, title, decision_date, reason, investment_inr,
+                expected_metric_name, expected_value, unit, duration_days,
+                confidence, assumptions_json, known_risks_json
+            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                decision["title"],
+                decision["decision_date"],
+                decision["reason"],
+                decision["investment"],
+                decision["expected_metric_name"],
+                decision["expected_value"],
+                decision["unit"],
+                decision["duration_days"],
+                decision["confidence"],
+                json.dumps(decision["assumptions"]),
+                json.dumps(decision["known_risks"]),
+            ),
+        )
+        connection.execute(
+            """
+            INSERT INTO outcomes (
+                id, decision_id, outcome_date, actual_value, notes,
+                difference, percentage_difference, ai_analysis
+            ) VALUES (1, 1, '2026-11-01', 100, 'Measured result', 20, 25, NULL)
+            """
+        )
+
+    assert migrate(sqlite_path, apply=False) == 1
+    assert migrate(sqlite_path, apply=True) == 1
+
+    migrated = client.get("/decisions/1").json()
+    assert migrated["title"] == decision["title"]
+    assert migrated["outcome"]["actual_value"] == "100.000000"
+    assert migrated["outcome"]["difference"] == "20.000000"
+
+
 @pytest.mark.parametrize(
     ("field", "invalid_value"),
     [
@@ -114,7 +276,7 @@ def test_database_failure_returns_safe_503(client, monkeypatch) -> None:
 
     assert response.status_code == 503
     assert response.json()["detail"] == (
-        "The database operation failed. Check that PostgreSQL is running "
-        "and configured."
+        "The database operation failed. Check the configured PostgreSQL "
+        "connection."
     )
     assert "simulated failure" not in response.text

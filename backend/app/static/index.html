@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f3f6fa">
+    <title>Decision Tracker</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #172536;
+        background: #f3f6fa;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; background: #f3f6fa; }
+      button, input, textarea, select { font: inherit; }
+      .shell { display: grid; grid-template-columns: 252px minmax(0, 1fr); min-height: 100vh; }
+      aside { padding: 28px 20px; color: #e9f2fb; background: #0b3455; }
+      .brand { display: flex; align-items: center; gap: 12px; margin: 8px 0 42px; }
+      .brand-mark { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 12px; color: #0b3455; background: white; font-weight: 800; }
+      .brand-title { font-size: 15px; font-weight: 750; }
+      .brand-subtitle { margin-top: 3px; color: #b8cce0; font-size: 11px; }
+      .side-label { margin: 30px 0 12px; color: #9fb9d1; font-size: 10px; font-weight: 750; letter-spacing: .13em; }
+      .side-item { display: flex; gap: 10px; align-items: center; width: 100%; padding: 11px 12px; border: 0; border-radius: 8px; color: #e9f2fb; background: transparent; text-align: left; cursor: pointer; }
+      .side-item:hover, .side-item.active { background: #214766; }
+      .side-item.active { box-shadow: inset 3px 0 #e4d72a; }
+      .side-number { color: #91b9de; font-size: 11px; font-weight: 700; }
+      .side-footer { margin-top: 36px; padding-top: 22px; border-top: 1px solid #31516d; color: #b8cce0; font-size: 12px; line-height: 1.5; }
+      main { min-width: 0; padding: 42px clamp(20px, 5vw, 72px) 60px; }
+      .eyebrow { color: #3977aa; font-size: 11px; font-weight: 800; letter-spacing: .13em; }
+      h1 { margin: 9px 0 10px; color: #14263a; font-size: clamp(27px, 4vw, 39px); letter-spacing: -.045em; line-height: 1.12; }
+      .lead { max-width: 740px; margin: 0; color: #607287; font-size: 15px; line-height: 1.65; }
+      .topline { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 30px; }
+      .top-actions { display: flex; align-items: center; gap: 12px; }
+      .who { color: #718198; font-size: 12px; }
+      .tabs { display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 1px solid #dbe3ec; }
+      .tab { padding: 12px 14px; border: 0; border-bottom: 3px solid transparent; color: #62758a; background: transparent; font-weight: 650; cursor: pointer; }
+      .tab.active { border-bottom-color: #0878c9; color: #0878c9; }
+      .section-label { margin: 24px 0 10px; color: #3977aa; font-size: 10px; font-weight: 800; letter-spacing: .14em; }
+      .card { padding: 24px; border: 1px solid #dfe6ee; border-radius: 14px; background: white; box-shadow: 0 4px 16px #1b36520a; }
+      .card h2 { margin: 0 0 8px; font-size: 20px; letter-spacing: -.02em; }
+      .muted { color: #718198; font-size: 13px; line-height: 1.6; }
+      .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 18px 0 24px; }
+      .stat { padding: 17px 19px; border: 1px solid #dfe6ee; border-radius: 12px; background: white; }
+      .stat-label { color: #718198; font-size: 12px; }
+      .stat-value { margin-top: 7px; color: #14263a; font-size: 25px; font-weight: 750; }
+      .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .field { display: flex; flex-direction: column; gap: 7px; }
+      .field.full { grid-column: 1 / -1; }
+      label { color: #465a70; font-size: 12px; font-weight: 650; }
+      input, textarea, select { width: 100%; min-height: 42px; padding: 10px 12px; border: 1px solid #ced8e3; border-radius: 8px; outline: none; color: #172536; background: #fff; }
+      textarea { min-height: 96px; resize: vertical; }
+      input:focus, textarea:focus, select:focus { border-color: #1687d4; box-shadow: 0 0 0 3px #0878c91c; }
+      .inline { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; margin: 17px 0; }
+      .check { display: inline-flex; gap: 8px; align-items: center; color: #465a70; font-size: 13px; cursor: pointer; }
+      .check input { width: 16px; min-height: 16px; height: 16px; margin: 0; accent-color: #0878c9; }
+      .btn { min-height: 42px; padding: 0 17px; border: 1px solid #0878c9; border-radius: 8px; color: white; background: #0878c9; font-weight: 700; cursor: pointer; }
+      .btn:hover { border-color: #0566ad; background: #0566ad; }
+      .btn:disabled { opacity: .6; cursor: progress; }
+      .btn.secondary { border-color: #ced8e3; color: #29445d; background: white; }
+      .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 20px; }
+      .notice { margin: 14px 0; padding: 12px 14px; border: 1px solid #b9d8f0; border-radius: 8px; color: #164c74; background: #edf7ff; font-size: 13px; }
+      .notice.error { border-color: #f2c5c5; color: #922f35; background: #fff1f1; }
+      .notice.success { border-color: #b8dfc7; color: #23603a; background: #effaf2; }
+      .list { display: grid; gap: 12px; }
+      .decision { padding: 17px 18px; border: 1px solid #dfe6ee; border-radius: 11px; background: #fff; }
+      .decision-head { display: flex; justify-content: space-between; gap: 15px; align-items: flex-start; }
+      .decision-title { margin: 0; color: #172536; font-size: 15px; font-weight: 700; }
+      .decision-meta { margin-top: 5px; color: #718198; font-size: 12px; }
+      .badge { display: inline-flex; align-items: center; padding: 5px 9px; border-radius: 999px; color: #275b7f; background: #eaf5fc; font-size: 11px; font-weight: 700; white-space: nowrap; }
+      .badge.done { color: #23603a; background: #eaf7ed; }
+      details { margin-top: 12px; }
+      summary { color: #3977aa; font-size: 13px; font-weight: 650; cursor: pointer; }
+      .detail-lines { display: grid; gap: 8px; margin-top: 13px; color: #44576b; font-size: 13px; line-height: 1.55; }
+      .analysis { padding: 13px; border-radius: 8px; background: #f3f6fa; white-space: pre-wrap; }
+      .empty { padding: 25px; border: 1px dashed #cbd6e2; border-radius: 10px; color: #718198; text-align: center; }
+      .login-wrap { display: grid; min-height: 72vh; place-items: center; }
+      .login { width: min(440px, 100%); }
+      .login .field { margin: 20px 0; }
+      .hidden { display: none !important; }
+      @media (max-width: 780px) {
+        .shell { grid-template-columns: 1fr; }
+        aside { padding: 14px 18px; }
+        .brand { margin: 0 0 13px; }
+        .side-label, .side-footer { display: none; }
+        .side-nav { display: flex; gap: 7px; overflow-x: auto; }
+        .side-item { flex: 0 0 auto; width: auto; padding: 9px 10px; font-size: 12px; }
+        main { padding: 26px 18px 45px; }
+        .topline { margin-bottom: 20px; }
+      }
+      @media (max-width: 560px) {
+        .form-grid, .stats { grid-template-columns: 1fr; }
+        .field.full { grid-column: auto; }
+        .card { padding: 18px; }
+        .topline { display: block; }
+        .top-actions { margin-top: 14px; }
+        .tabs { gap: 0; }
+        .tab { padding-inline: 9px; font-size: 12px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <aside>
+        <div class="brand">
+          <div class="brand-mark">DT</div>
+          <div>
+            <div class="brand-title">Decision Tracker</div>
+            <div class="brand-subtitle">Learn from what you decide</div>
+          </div>
+        </div>
+        <div class="side-label">YOUR WORKFLOW</div>
+        <nav class="side-nav" aria-label="Decision workflow">
+          <button class="side-item active" data-view="new"><span class="side-number">01</span> Record a decision</button>
+          <button class="side-item" data-view="outcome"><span class="side-number">02</span> Measure the outcome</button>
+          <button class="side-item" data-view="history"><span class="side-number">03</span> Review the evidence</button>
+        </nav>
+        <div class="side-footer">Private workspace. Records are protected by your app password.</div>
+      </aside>
+      <main>
+        <div id="login-view" class="login-wrap">
+          <section class="card login">
+            <div class="eyebrow">PRIVATE WORKSPACE</div>
+            <h2 style="margin-top:8px">Welcome back</h2>
+            <p class="muted">Enter the app password configured by the administrator.</p>
+            <form id="login-form">
+              <div class="field">
+                <label for="app-password">App password</label>
+                <input id="app-password" type="password" autocomplete="current-password" required>
+              </div>
+              <button class="btn" type="submit">Continue</button>
+              <div id="login-message" aria-live="polite"></div>
+            </form>
+          </section>
+        </div>
+
+        <div id="workspace" class="hidden">
+          <div class="topline">
+            <div>
+              <div class="eyebrow">DECISION WORKSPACE</div>
+              <h1>Make better decisions with evidence.</h1>
+              <p class="lead">Capture your reasoning, compare outcomes, and turn experience into learning. This app does not predict outcomes.</p>
+            </div>
+            <div class="top-actions">
+              <span class="who">Private workspace</span>
+              <button id="logout" class="btn secondary" type="button">Sign out</button>
+            </div>
+          </div>
+          <div class="stats">
+            <div class="stat"><div class="stat-label">Decisions recorded</div><div class="stat-value" id="stat-total">0</div></div>
+            <div class="stat"><div class="stat-label">Awaiting outcome</div><div class="stat-value" id="stat-pending">0</div></div>
+            <div class="stat"><div class="stat-label">Outcomes reviewed</div><div class="stat-value" id="stat-reviewed">0</div></div>
+          </div>
+          <div class="tabs" role="tablist">
+            <button class="tab active" role="tab" data-view="new">New decision</button>
+            <button class="tab" role="tab" data-view="outcome">Add outcome</button>
+            <button class="tab" role="tab" data-view="history">History</button>
+          </div>
+
+          <section class="view" id="view-new">
+            <div class="section-label">01 / CAPTURE</div>
+            <div class="card">
+              <h2>Record a decision</h2>
+              <p class="muted">Write down the reasoning and the signals you will use to judge the result.</p>
+              <div id="decision-message" aria-live="polite"></div>
+              <form id="decision-form">
+                <div class="form-grid">
+                  <div class="field"><label for="title">Decision title *</label><input id="title" maxlength="200" required></div>
+                  <div class="field"><label for="decision-date">Decision date *</label><input id="decision-date" type="date" required></div>
+                  <div class="field full"><label for="reason">Why was this decision made? *</label><textarea id="reason" required></textarea></div>
+                  <div class="field"><label for="metric">Expected metric name *</label><input id="metric" maxlength="200" required></div>
+                  <div class="field"><label for="expected">Expected value *</label><input id="expected" type="number" step="any" required></div>
+                  <div class="field"><label for="unit">Unit *</label><input id="unit" placeholder="orders, percent, INR..." required></div>
+                  <div class="field"><label for="duration">Review period (days) *</label><input id="duration" type="number" min="1" step="1" value="30" required></div>
+                </div>
+                <div class="inline">
+                  <label class="check"><input id="include-investment" type="checkbox"> Record an investment amount</label>
+                  <label class="check"><input id="include-confidence" type="checkbox"> Record confidence</label>
+                </div>
+                <div id="optional-fields" class="form-grid hidden">
+                  <div class="field hidden" id="investment-field"><label for="investment">Investment (INR)</label><input id="investment" type="number" min="0" step="0.01"></div>
+                  <div class="field hidden" id="confidence-field"><label for="confidence">Confidence (0–100)</label><input id="confidence" type="number" min="0" max="100" step="1"></div>
+                </div>
+                <div class="form-grid" style="margin-top:16px">
+                  <div class="field"><label for="assumptions">Assumptions (one per line) *</label><textarea id="assumptions" required></textarea></div>
+                  <div class="field"><label for="checks">Success checks (same order) *</label><textarea id="checks" required></textarea></div>
+                  <div class="field full"><label for="risks">Known risks (optional, one per line)</label><textarea id="risks"></textarea></div>
+                </div>
+                <div class="actions"><button class="btn" type="submit">Save decision</button><span class="muted">Original decision details are read-only after saving.</span></div>
+              </form>
+            </div>
+          </section>
+
+          <section class="view hidden" id="view-outcome">
+            <div class="section-label">02 / MEASURE</div>
+            <div class="card">
+              <h2>Record an outcome</h2>
+              <p class="muted">The app calculates actual minus expected. AI analysis is optional and can be retried if it fails.</p>
+              <div id="outcome-message" aria-live="polite"></div>
+              <form id="outcome-form">
+                <div class="form-grid">
+                  <div class="field full"><label for="decision-select">Decision waiting for an outcome *</label><select id="decision-select" required></select></div>
+                  <div class="field"><label for="outcome-date">Outcome date *</label><input id="outcome-date" type="date" required></div>
+                  <div class="field"><label for="actual">Actual value *</label><input id="actual" type="number" step="any" required></div>
+                  <div class="field full"><label for="outcome-notes">What happened? Add evidence or context.</label><textarea id="outcome-notes"></textarea></div>
+                </div>
+                <div id="expected-hint" class="muted" style="margin-top:13px"></div>
+                <div class="actions"><button class="btn" type="submit">Save outcome and analyze</button></div>
+              </form>
+            </div>
+            <div id="pending-analysis" style="margin-top:18px"></div>
+          </section>
+
+          <section class="view hidden" id="view-history">
+            <div class="section-label">03 / LEARN</div>
+            <div class="card">
+              <h2>Decision history</h2>
+              <p class="muted">Review the original reasoning alongside observed outcomes and analysis.</p>
+              <div id="history-message" aria-live="polite"></div>
+              <div id="history-list" class="list" style="margin-top:18px"></div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+    <script>
+      const state = { password: sessionStorage.getItem("decision-app-password") || "", decisions: [], activeView: "new" };
+      const byId = (id) => document.getElementById(id);
+      const localDate = () => {
+        const now = new Date();
+        return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+      };
+      byId("decision-date").value = localDate();
+      byId("outcome-date").value = localDate();
+
+      function showMessage(target, text, kind = "") {
+        target.replaceChildren();
+        if (!text) return;
+        const node = document.createElement("div");
+        node.className = `notice ${kind}`;
+        node.textContent = text;
+        target.append(node);
+      }
+      async function api(path, options = {}) {
+        const headers = new Headers(options.headers || {});
+        headers.set("Authorization", `Bearer ${state.password}`);
+        if (options.body) headers.set("Content-Type", "application/json");
+        const response = await fetch(path, { ...options, headers });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          if (response.status === 401) {
+            sessionStorage.removeItem("decision-app-password");
+            state.password = "";
+            byId("workspace").classList.add("hidden");
+            byId("login-view").classList.remove("hidden");
+          }
+          throw new Error(payload.detail || `Request failed (${response.status}).`);
+        }
+        return payload;
+      }
+      function setView(view) {
+        state.activeView = view;
+        document.querySelectorAll(".view").forEach((section) => section.classList.toggle("hidden", section.id !== `view-${view}`));
+        document.querySelectorAll("[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === view));
+        if (view === "outcome") renderOutcomeView();
+        if (view === "history") renderHistory();
+      }
+      function escapeDisplay(value) {
+        return String(value ?? "");
+      }
+      function addLine(parent, label, value) {
+        const row = document.createElement("div");
+        const strong = document.createElement("strong");
+        strong.textContent = `${label}: `;
+        row.append(strong, document.createTextNode(escapeDisplay(value)));
+        parent.append(row);
+      }
+      function renderStats() {
+        byId("stat-total").textContent = state.decisions.length;
+        byId("stat-pending").textContent = state.decisions.filter((d) => !d.outcome).length;
+        byId("stat-reviewed").textContent = state.decisions.filter((d) => d.outcome).length;
+      }
+      function formatNumber(value, maximumFractionDigits = 4) {
+        return Number(value).toLocaleString(undefined, {
+          maximumFractionDigits,
+        });
+      }
+      async function loadWorkspace() {
+        const decisions = await api("/decisions");
+        state.decisions = decisions;
+        byId("login-view").classList.add("hidden");
+        byId("workspace").classList.remove("hidden");
+        renderStats();
+        renderOutcomeView();
+        renderHistory();
+      }
+      function renderOutcomeView() {
+        const select = byId("decision-select");
+        const pending = state.decisions.filter((d) => !d.outcome);
+        const selected = select.value;
+        select.replaceChildren();
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = pending.length ? "Choose a decision" : "No decisions are waiting for an outcome";
+        select.append(placeholder);
+        pending.forEach((decision) => {
+          const option = document.createElement("option");
+          option.value = decision.id;
+          option.textContent = `${decision.title} (record ${decision.id})`;
+          select.append(option);
+        });
+        if (pending.some((d) => String(d.id) === selected)) select.value = selected;
+        const choice = pending.find((d) => String(d.id) === select.value);
+        byId("expected-hint").textContent = choice
+          ? `Expected: ${formatNumber(choice.expected_value)} ${choice.unit} · Metric: ${choice.expected_metric_name} · Review period: ${choice.duration_days} days`
+          : "";
+        byId("pending-analysis").replaceChildren();
+        const waiting = state.decisions.filter((d) => d.outcome && !d.outcome.ai_analysis);
+        if (waiting.length) {
+          const title = document.createElement("div");
+          title.className = "section-label";
+          title.textContent = "OUTCOMES WAITING FOR AI ANALYSIS";
+          byId("pending-analysis").append(title);
+          waiting.forEach((decision) => {
+            const row = document.createElement("div");
+            row.className = "decision";
+            row.style.marginBottom = "10px";
+            const head = document.createElement("div");
+            head.className = "decision-head";
+            const name = document.createElement("div");
+            const heading = document.createElement("p");
+            heading.className = "decision-title";
+            heading.textContent = decision.title;
+            name.append(heading);
+            const button = document.createElement("button");
+            button.className = "btn secondary";
+            button.textContent = "Generate AI analysis";
+            button.addEventListener("click", () => requestAnalysis(decision.id, button));
+            head.append(name, button);
+            row.append(head);
+            byId("pending-analysis").append(row);
+          });
+        }
+      }
+      function renderHistory() {
+        const list = byId("history-list");
+        list.replaceChildren();
+        if (!state.decisions.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "No decisions have been recorded yet.";
+          list.append(empty);
+          return;
+        }
+        state.decisions.forEach((decision) => {
+          const card = document.createElement("article");
+          card.className = "decision";
+          const head = document.createElement("div");
+          head.className = "decision-head";
+          const text = document.createElement("div");
+          const title = document.createElement("p");
+          title.className = "decision-title";
+          title.textContent = decision.title;
+          const meta = document.createElement("div");
+          meta.className = "decision-meta";
+          meta.textContent = `${decision.decision_date} · record ${decision.id}`;
+          text.append(title, meta);
+          const badge = document.createElement("span");
+          badge.className = `badge ${decision.outcome ? "done" : ""}`;
+          badge.textContent = decision.outcome ? "Outcome recorded" : "Awaiting outcome";
+          head.append(text, badge);
+          card.append(head);
+          const details = document.createElement("details");
+          const summary = document.createElement("summary");
+          summary.textContent = "View decision details";
+          const lines = document.createElement("div");
+          lines.className = "detail-lines";
+          addLine(lines, "Reason", decision.reason);
+          addLine(lines, "Expected", `${decision.expected_metric_name}: ${formatNumber(decision.expected_value)} ${decision.unit}`);
+          addLine(lines, "Review period", `${decision.duration_days} days`);
+          if (decision.investment !== null) addLine(lines, "Investment", `₹${formatNumber(decision.investment, 2)}`);
+          if (decision.confidence !== null) addLine(lines, "Confidence", `${decision.confidence}%`);
+          decision.assumptions.forEach((item, index) => addLine(lines, `Assumption ${index + 1}`, `${item.text} — success check: ${item.success_check}`));
+          decision.known_risks.forEach((item) => addLine(lines, "Known risk", item.text));
+          if (decision.outcome) {
+            addLine(lines, "Outcome date", decision.outcome.outcome_date);
+            addLine(lines, "Actual", `${formatNumber(decision.outcome.actual_value)} ${decision.unit}`);
+            addLine(lines, "Difference (actual − expected)", `${formatNumber(decision.outcome.difference)} ${decision.unit}`);
+            addLine(lines, "Percentage difference", decision.outcome.percentage_difference === null ? "Not available because expected value was zero" : `${formatNumber(decision.outcome.percentage_difference, 2)}%`);
+            if (decision.outcome.notes) addLine(lines, "Outcome notes", decision.outcome.notes);
+            if (decision.outcome.ai_analysis) {
+              const analysis = document.createElement("div");
+              analysis.className = "analysis";
+              analysis.textContent = decision.outcome.ai_analysis;
+              lines.append(analysis);
+            } else {
+              const button = document.createElement("button");
+              button.className = "btn secondary";
+              button.textContent = "Generate AI analysis";
+              button.addEventListener("click", () => requestAnalysis(decision.id, button));
+              lines.append(button);
+            }
+          }
+          details.append(summary, lines);
+          card.append(details);
+          list.append(card);
+        });
+      }
+      async function requestAnalysis(id, button) {
+        const previous = button.textContent;
+        button.disabled = true;
+        button.textContent = "Analyzing…";
+        try {
+          await api(`/decisions/${id}/analysis`, { method: "POST" });
+          await loadWorkspace();
+          setView("history");
+        } catch (error) {
+          const target = byId("view-history").classList.contains("hidden")
+            ? byId("outcome-message")
+            : byId("history-message");
+          showMessage(target, error.message, "error");
+        } finally {
+          button.disabled = false;
+          button.textContent = previous;
+        }
+      }
+      document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => setView(button.dataset.view)));
+      byId("include-investment").addEventListener("change", (event) => {
+        byId("investment-field").classList.toggle("hidden", !event.target.checked);
+        byId("optional-fields").classList.toggle("hidden", !event.target.checked && !byId("include-confidence").checked);
+        byId("investment").required = event.target.checked;
+      });
+      byId("include-confidence").addEventListener("change", (event) => {
+        byId("confidence-field").classList.toggle("hidden", !event.target.checked);
+        byId("optional-fields").classList.toggle("hidden", !event.target.checked && !byId("include-investment").checked);
+        byId("confidence").required = event.target.checked;
+      });
+      byId("decision-select").addEventListener("change", renderOutcomeView);
+      byId("login-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        state.password = byId("app-password").value;
+        try {
+          await loadWorkspace();
+          sessionStorage.setItem("decision-app-password", state.password);
+          showMessage(byId("login-message"), "");
+        } catch (error) {
+          showMessage(byId("login-message"), error.message, "error");
+        }
+      });
+      byId("logout").addEventListener("click", () => {
+        sessionStorage.removeItem("decision-app-password");
+        state.password = "";
+        byId("workspace").classList.add("hidden");
+        byId("login-view").classList.remove("hidden");
+        byId("app-password").value = "";
+      });
+      byId("decision-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const assumptions = byId("assumptions").value.split(/\r?\n/).map((text) => text.trim()).filter(Boolean);
+        const checks = byId("checks").value.split(/\r?\n/).map((text) => text.trim()).filter(Boolean);
+        if (!assumptions.length || assumptions.length !== checks.length) {
+          showMessage(byId("decision-message"), "Enter at least one assumption and exactly one success check for each.", "error");
+          return;
+        }
+        const submit = event.submitter;
+        submit.disabled = true;
+        try {
+          await api("/decisions", {
+            method: "POST",
+            body: JSON.stringify({
+              title: byId("title").value,
+              decision_date: byId("decision-date").value,
+              reason: byId("reason").value,
+              investment: byId("include-investment").checked ? byId("investment").value : null,
+              expected_metric_name: byId("metric").value,
+              expected_value: byId("expected").value,
+              unit: byId("unit").value,
+              duration_days: Number(byId("duration").value),
+              confidence: byId("include-confidence").checked ? Number(byId("confidence").value) : null,
+              assumptions: assumptions.map((text, index) => ({ text, success_check: checks[index] })),
+              known_risks: byId("risks").value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+            })
+          });
+          byId("decision-form").reset();
+          byId("decision-date").value = localDate();
+          byId("duration").value = "30";
+          byId("optional-fields").classList.add("hidden");
+          byId("investment-field").classList.add("hidden");
+          byId("confidence-field").classList.add("hidden");
+          byId("investment").required = false;
+          byId("confidence").required = false;
+          showMessage(byId("decision-message"), "Decision saved. Its original details are read-only.", "success");
+          await loadWorkspace();
+        } catch (error) {
+          showMessage(byId("decision-message"), error.message, "error");
+        } finally {
+          submit.disabled = false;
+        }
+      });
+      byId("outcome-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const id = byId("decision-select").value;
+        if (!id) {
+          showMessage(byId("outcome-message"), "Choose a decision first.", "error");
+          return;
+        }
+        const submit = event.submitter;
+        submit.disabled = true;
+        try {
+          await api(`/decisions/${id}/outcomes`, {
+            method: "POST",
+            body: JSON.stringify({
+              outcome_date: byId("outcome-date").value,
+              actual_value: byId("actual").value,
+              notes: byId("outcome-notes").value
+            })
+          });
+          showMessage(byId("outcome-message"), "Outcome saved. Requesting AI analysis…", "success");
+          await loadWorkspace();
+          try {
+            await api(`/decisions/${id}/analysis`, { method: "POST" });
+            showMessage(byId("outcome-message"), "Outcome and AI analysis saved.", "success");
+          } catch (error) {
+            showMessage(byId("history-message"), `Outcome saved. ${error.message}`, "error");
+          }
+          await loadWorkspace();
+          setView("history");
+        } catch (error) {
+          showMessage(byId("outcome-message"), error.message, "error");
+        } finally {
+          submit.disabled = false;
+        }
+      });
+      if (state.password) {
+        loadWorkspace().catch(() => {
+          sessionStorage.removeItem("decision-app-password");
+          state.password = "";
+        });
+      }
+    </script>
+  </body>
+</html>
