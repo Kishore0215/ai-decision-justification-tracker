@@ -7,8 +7,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.database import Base, engine
-from app.routers.decisions import router as decisions_router
+from .database import Base, engine
+from .routers.decisions import router as decisions_router
 
 
 logger = logging.getLogger(__name__)

@@ -5,15 +5,15 @@ from fastapi import APIRouter, Depends, HTTPException, Path, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.analysis import (
+from ..analysis import (
     AnalysisUnavailableError,
     calculate_difference,
     generate_ai_analysis,
 )
-from app.database import get_db
-from app.models import Assumption, CorrectionNote, Decision, KnownRisk, Outcome
-from app.security import require_app_password
-from app.schemas import (
+from ..database import get_db
+from ..models import Assumption, CorrectionNote, Decision, KnownRisk, Outcome
+from ..security import require_app_password
+from ..schemas import (
     CorrectionNoteCreate,
     CorrectionNoteResponse,
     DecisionCreate,

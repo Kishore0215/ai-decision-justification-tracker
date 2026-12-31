@@ -77,8 +77,10 @@ records to migrate.
 1. Push this repository to GitHub. Do not commit `.env`, database files, or
    generated local data.
 2. In Vercel, choose **Add New → Project** and import the repository.
-3. Set the project **Root Directory** to `backend`. Vercel detects the
-   FastAPI app from `app/main.py` and installs `backend/requirements.txt`.
+3. Keep the project **Root Directory** at the repository root. The root
+   `pyproject.toml` explicitly points Vercel to
+   `backend.app.main:app`; root `requirements.txt` installs the backend
+   dependencies from `backend/requirements.txt`.
 4. In **Settings → Environment Variables**, add:
    - `DATABASE_URL`: the managed PostgreSQL connection string.
    - `APP_PASSWORD`: a strong, private password for the browser UI and API.
@@ -116,4 +118,5 @@ dedicated disposable test database.
 
 `app.py` remains a local Streamlit version using SQLite. It is not the Vercel
 entrypoint, and its SQLite data is separate from the FastAPI/PostgreSQL app.
-Use the Vercel app at the repository's `backend/` root for hosted deployments.
+To install dependencies for the legacy local Streamlit version, use
+`requirements-streamlit.txt`.
