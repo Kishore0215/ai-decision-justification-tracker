@@ -4,7 +4,7 @@ import math
 import os
 import sqlite3
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai.errors import APIError
 from httpx2 import RequestError
+from streamlit_js_eval import streamlit_js_eval
 
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -20,7 +21,205 @@ load_dotenv(ROOT_DIR / ".env")
 
 logger = logging.getLogger(__name__)
 DEFAULT_DATABASE = ROOT_DIR / "decision_tracker.db"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+BACKUP_GEMINI_MODELS = ("gemini-3.1-flash-lite",)
+LIGHT_GEMINI_MODELS = (DEFAULT_GEMINI_MODEL, *BACKUP_GEMINI_MODELS)
+RETRYABLE_GEMINI_STATUS_CODES = {404, 429, 500, 502, 503, 504}
+GEMINI_REQUEST_TIMEOUT_MS = 45_000
+DRAFT_STORAGE_KEY = "ai-decision-tracker.new-decision-draft.v1"
+DRAFT_TTL = timedelta(minutes=15)
+MAX_DRAFT_BYTES = 8 * 1024
+
+
+def default_decision_fields() -> dict[str, Any]:
+    return {
+        "decision_title": "",
+        "decision_date": date.today(),
+        "decision_reason": "",
+        "decision_include_investment": False,
+        "decision_investment_inr": 0.0,
+        "decision_metric_name": "",
+        "decision_expected_value": 0.0,
+        "decision_unit": "",
+        "decision_duration_days": 30,
+        "decision_include_confidence": False,
+        "decision_confidence": 50,
+        "decision_assumptions": "",
+        "decision_success_checks": "",
+        "decision_known_risks": "",
+    }
+
+
+def encode_browser_draft(
+    draft: dict[str, Any], now: datetime | None = None
+) -> str:
+    updated_at = now or datetime.now(timezone.utc)
+    if updated_at.tzinfo is None:
+        updated_at = updated_at.replace(tzinfo=timezone.utc)
+    encoded = json.dumps(
+        {"updated_at": updated_at.isoformat(), "data": draft},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    if len(encoded.encode("utf-8")) > MAX_DRAFT_BYTES:
+        raise ValueError("This draft is too large for temporary browser storage.")
+    return encoded
+
+
+def decode_browser_draft(
+    encoded: str, now: datetime | None = None
+) -> dict[str, Any] | None:
+    if not isinstance(encoded, str) or len(encoded.encode("utf-8")) > MAX_DRAFT_BYTES:
+        return None
+    try:
+        saved = json.loads(encoded)
+        updated_at = datetime.fromisoformat(saved["updated_at"])
+        draft = saved["data"]
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+    if not isinstance(draft, dict):
+        return None
+    if updated_at.tzinfo is None:
+        updated_at = updated_at.replace(tzinfo=timezone.utc)
+    current_time = now or datetime.now(timezone.utc)
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+    age = current_time - updated_at
+    if age < timedelta(0) or age > DRAFT_TTL:
+        return None
+    return draft
+
+
+def _browser_storage_eval(expression: str, key: str) -> Any:
+    return streamlit_js_eval(js_expressions=expression, key=key)
+
+
+def _read_browser_draft() -> tuple[bool, dict[str, Any] | None, bool]:
+    read_nonce = st.session_state.get("_draft_read_nonce", 0)
+    key_literal = json.dumps(DRAFT_STORAGE_KEY)
+    expression = (
+        "(()=>{try{const request="
+        + str(read_nonce)
+        + ";return JSON.stringify({ok:true,value:localStorage.getItem("
+        + key_literal
+        + "),request})}catch(e){return JSON.stringify({ok:false,request:"
+        + str(read_nonce)
+        + "})}})()"
+    )
+    result = _browser_storage_eval(expression, "read-decision-draft")
+    if result is None:
+        return False, None, False
+    try:
+        response = json.loads(result)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return True, None, False
+    if not isinstance(response, dict) or not response.get("ok"):
+        return True, None, False
+    if response.get("request") != read_nonce:
+        return False, None, False
+    stored_value = response.get("value")
+    if stored_value is None:
+        return True, None, True
+    draft = decode_browser_draft(stored_value)
+    if draft is None:
+        _remove_browser_draft()
+    return True, draft, True
+
+
+def _remove_browser_draft() -> None:
+    st.session_state["_draft_read_nonce"] = (
+        st.session_state.get("_draft_read_nonce", 0) + 1
+    )
+    remove_nonce = st.session_state.get("_draft_remove_nonce", 0) + 1
+    st.session_state["_draft_remove_nonce"] = remove_nonce
+    expression = (
+        "(()=>{try{localStorage.removeItem("
+        + json.dumps(DRAFT_STORAGE_KEY)
+        + ");return 'ok'}catch(e){return 'error'}})()"
+    )
+    _browser_storage_eval(expression, f"remove-decision-draft-{remove_nonce}")
+
+
+def _write_browser_draft(encoded: str) -> bool | None:
+    expression = (
+        "(()=>{try{localStorage.setItem("
+        + json.dumps(DRAFT_STORAGE_KEY)
+        + ","
+        + json.dumps(encoded, ensure_ascii=False)
+        + ");return 'ok'}catch(e){return 'error'}})()"
+    )
+    result = _browser_storage_eval(expression, "write-decision-draft")
+    if result is None:
+        return None
+    return result == "ok"
+
+
+def _restore_draft_values(draft: dict[str, Any]) -> dict[str, Any]:
+    restored = default_decision_fields()
+    for key, default in restored.items():
+        value = draft.get(key)
+        if key == "decision_date":
+            try:
+                restored[key] = date.fromisoformat(value)
+            except (TypeError, ValueError):
+                continue
+        elif isinstance(default, bool):
+            if isinstance(value, bool):
+                restored[key] = value
+        elif isinstance(default, str):
+            if isinstance(value, str):
+                restored[key] = value
+        elif isinstance(default, int):
+            if isinstance(value, int) and not isinstance(value, bool):
+                restored[key] = value
+        elif isinstance(default, float):
+            if (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(float(value))
+            ):
+                restored[key] = float(value)
+
+    if restored["decision_investment_inr"] < 0:
+        restored["decision_investment_inr"] = 0.0
+    if restored["decision_duration_days"] < 1:
+        restored["decision_duration_days"] = 30
+    if not 0 <= restored["decision_confidence"] <= 100:
+        restored["decision_confidence"] = 50
+    return restored
+
+
+def _draft_from_session() -> dict[str, Any]:
+    draft = {
+        key: st.session_state[key] for key in default_decision_fields()
+    }
+    draft["decision_date"] = draft["decision_date"].isoformat()
+    return draft
+
+
+def _draft_has_content(draft: dict[str, Any]) -> bool:
+    text_fields = (
+        "decision_title",
+        "decision_reason",
+        "decision_metric_name",
+        "decision_unit",
+        "decision_assumptions",
+        "decision_success_checks",
+        "decision_known_risks",
+    )
+    if any(draft[field].strip() for field in text_fields):
+        return True
+    return any(
+        (
+            draft["decision_include_investment"],
+            draft["decision_investment_inr"] != 0,
+            draft["decision_expected_value"] != 0,
+            draft["decision_duration_days"] != 30,
+            draft["decision_include_confidence"],
+            draft["decision_confidence"] != 50,
+        )
+    )
 
 
 class GeminiAnalysisError(Exception):
@@ -200,7 +399,9 @@ def create_decision(
                     json.dumps(decision["known_risks"]),
                 ),
             )
-            return int(cursor.lastrowid)
+            decision_id = int(cursor.lastrowid)
+    invalidate_history_cache()
+    return decision_id
 
 
 def _decision_query(
@@ -234,6 +435,22 @@ def _decision_query(
 
 def list_decisions(path: str | Path | None = None) -> list[dict[str, Any]]:
     return _decision_query(path=path)
+
+
+@st.cache_data(ttl=30, max_entries=1)
+def _cached_history_decisions(database_path: str) -> list[dict[str, Any]]:
+    return list_decisions(database_path)
+
+
+def get_history_decisions(
+    path: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    selected_path = str(database_path(path))
+    return _cached_history_decisions(selected_path)
+
+
+def invalidate_history_cache() -> None:
+    _cached_history_decisions.clear()
 
 
 def list_decisions_without_outcomes(
@@ -306,6 +523,7 @@ def save_outcome(
                     percentage_difference,
                 ),
             )
+    invalidate_history_cache()
     return difference, percentage_difference
 
 
@@ -326,6 +544,7 @@ def save_ai_analysis(
             )
             if cursor.rowcount == 0:
                 raise ValueError("No saved outcome exists for this decision.")
+    invalidate_history_cache()
 
 
 def build_analysis_prompt(decision: dict[str, Any]) -> str:
@@ -383,20 +602,152 @@ Decision and outcome evidence:
 
 
 def generate_ai_analysis(decision: dict[str, Any]) -> str:
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
+    api_keys = [
+        (name, value.strip())
+        for name in ("GEMINI_API_KEY", "GEMINI_API_KEY_2")
+        if (value := os.getenv(name)) and value.strip()
+    ]
+    if not api_keys:
         raise GeminiAnalysisError(
-            "GEMINI_API_KEY is missing from your local .env file."
+            "Set GEMINI_API_KEY or GEMINI_API_KEY_2 in your local .env file."
         )
 
-    client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
-        model=os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
-        contents=build_analysis_prompt(decision),
+    configured_model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip()
+    if configured_model == "gemini-2.5-flash":
+        configured_model = DEFAULT_GEMINI_MODEL
+    if configured_model not in LIGHT_GEMINI_MODELS:
+        allowed_models = " or ".join(LIGHT_GEMINI_MODELS)
+        raise GeminiAnalysisError(
+            "This app uses lightweight Flash-Lite models only. Set "
+            f"GEMINI_MODEL to {allowed_models}."
+        )
+    models = tuple(
+        dict.fromkeys((configured_model, *LIGHT_GEMINI_MODELS))
     )
-    if not response.text or not response.text.strip():
-        raise GeminiAnalysisError("Gemini returned an empty analysis.")
-    return response.text.strip()
+
+    prompt = build_analysis_prompt(decision)
+    for key_index, (key_name, api_key) in enumerate(api_keys):
+        client = genai.Client(
+            api_key=api_key,
+            http_options=genai.types.HttpOptions(
+                timeout=GEMINI_REQUEST_TIMEOUT_MS
+            )
+        )
+        for model_index, model in enumerate(models):
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                )
+            except APIError as error:
+                if error.code in (401, 403):
+                    if key_index == len(api_keys) - 1:
+                        raise
+                    logger.warning(
+                        "Gemini credential %s was rejected; trying the "
+                        "backup credential.",
+                        key_name,
+                    )
+                    break
+                if error.code not in RETRYABLE_GEMINI_STATUS_CODES:
+                    raise
+                if model_index < len(models) - 1:
+                    logger.warning(
+                        "Gemini model %s returned HTTP %s; trying lightweight "
+                        "fallback %s.",
+                        model,
+                        error.code,
+                        models[model_index + 1],
+                    )
+                    continue
+                if key_index == len(api_keys) - 1:
+                    raise
+                logger.warning(
+                    "Gemini model requests failed; trying backup credential "
+                    "%s.",
+                    "GEMINI_API_KEY_2",
+                )
+                break
+            except (RequestError, TimeoutError, OSError):
+                if model_index < len(models) - 1:
+                    logger.warning(
+                        "Gemini model %s had a network error; trying "
+                        "lightweight fallback %s.",
+                        model,
+                        models[model_index + 1],
+                    )
+                    continue
+                if key_index == len(api_keys) - 1:
+                    raise
+                logger.warning(
+                    "Gemini network requests failed; trying backup "
+                    "credential %s.",
+                    "GEMINI_API_KEY_2",
+                )
+                break
+
+            if response.text and response.text.strip():
+                if model_index:
+                    logger.info(
+                        "Gemini analysis succeeded with fallback model %s.",
+                        model,
+                    )
+                if key_index:
+                    logger.info(
+                        "Gemini analysis succeeded with backup credential %s.",
+                        key_name,
+                    )
+                return response.text.strip()
+            if model_index < len(models) - 1:
+                logger.warning(
+                    "Gemini model %s returned an empty analysis; trying "
+                    "lightweight fallback %s.",
+                    model,
+                    models[model_index + 1],
+                )
+                continue
+            if key_index < len(api_keys) - 1:
+                logger.warning(
+                    "Gemini returned an empty analysis; trying backup "
+                    "credential %s.",
+                    "GEMINI_API_KEY_2",
+                )
+                break
+            raise GeminiAnalysisError("Gemini returned an empty analysis.")
+
+    raise GeminiAnalysisError("Gemini returned an empty analysis.")
+
+
+def gemini_api_error_message(error: APIError) -> str:
+    if error.code in (401, 403):
+        return (
+            "Gemini rejected the API key or its access. Check that the key is "
+            "valid and that the Gemini API is enabled for it."
+        )
+    if error.code == 404:
+        return (
+            "The configured Gemini model was not found. Check GEMINI_MODEL "
+            "in your local .env file."
+        )
+    if error.code == 429:
+        return (
+            "Gemini's rate limit or usage quota was reached. Wait and check "
+            "your Google AI usage limits."
+        )
+    if error.code == 504:
+        return (
+            "Gemini's server or gateway timed out (HTTP 504). This is usually "
+            "temporary, not a key or model-name problem. Wait briefly and retry."
+        )
+    if error.code in (500, 502, 503):
+        return (
+            f"Gemini had a temporary server error (HTTP {error.code}). "
+            "Wait briefly and retry."
+        )
+    return (
+        f"Gemini returned HTTP {error.code}. Check the model name, API access, "
+        "and Google AI service status."
+    )
 
 
 def _display_value(value: float | None, unit: str) -> str:
@@ -427,47 +778,146 @@ def _display_variance(decision: dict[str, Any]) -> None:
 
 def _save_new_decision_form() -> None:
     st.subheader("Record a decision")
-    with st.form("new_decision_form"):
-        title = st.text_input("Decision title")
-        decision_date = st.date_input("Decision date", value=date.today())
-        reason = st.text_area("Why was this decision made?")
-        include_investment = st.checkbox("Record an investment amount")
-        investment = (
-            st.number_input(
-                "Investment (INR)", min_value=0.0, step=100.0, value=0.0
-            )
-            if include_investment
-            else None
-        )
-        expected_metric_name = st.text_input("Expected metric name")
-        expected_value = st.number_input(
-            "Expected value", value=0.0, step=1.0, format="%.4f"
-        )
-        unit = st.text_input("Unit (for example, orders or percent)")
-        duration_days = st.number_input(
-            "How many days until this is reviewed?",
-            min_value=1,
-            step=1,
-            value=30,
-        )
-        include_confidence = st.checkbox("Record confidence")
-        confidence = (
-            st.slider("Confidence (0 to 100)", min_value=0, max_value=100)
-            if include_confidence
-            else None
-        )
-        assumptions_text = st.text_area(
-            "Assumptions (one per line)",
-            help="Enter at least one assumption.",
-        )
-        success_checks_text = st.text_area(
-            "Success checks (one per line, same order as assumptions)"
-        )
-        risks_text = st.text_area(
-            "Known risks (optional, one per line)"
-        )
-        submitted = st.form_submit_button("Save decision")
+    reset_after_save = st.session_state.pop("_reset_decision_form", False)
+    if reset_after_save:
+        for key, value in default_decision_fields().items():
+            st.session_state[key] = value
 
+    ready, saved_draft, storage_available = _read_browser_draft()
+    if ready and not st.session_state.get("_decision_draft_loaded"):
+        restored = default_decision_fields()
+        if saved_draft is not None:
+            restored.update(_restore_draft_values(saved_draft))
+        for key, value in restored.items():
+            st.session_state[key] = value
+        st.session_state["_decision_draft_loaded"] = True
+
+    defaults = default_decision_fields()
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
+
+    current_draft = _draft_from_session()
+    current_fingerprint = json.dumps(
+        current_draft, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+
+    if ready and storage_available and not reset_after_save:
+        draft_data = current_draft
+        draft_fingerprint = current_fingerprint
+        if not _draft_has_content(draft_data):
+            if (
+                st.session_state.get("_draft_encoded") is not None
+                or saved_draft is not None
+            ):
+                _remove_browser_draft()
+            st.session_state["_draft_fingerprint"] = draft_fingerprint
+            st.session_state["_draft_encoded"] = None
+        elif st.session_state.get("_draft_fingerprint") == draft_fingerprint:
+            encoded_draft = st.session_state.get("_draft_encoded")
+            if encoded_draft is not None:
+                storage_write_succeeded = _write_browser_draft(encoded_draft)
+                if storage_write_succeeded is False:
+                    st.warning(
+                        "Browser storage is unavailable. The draft will not "
+                        "be restored if you close or reload this page."
+                    )
+        else:
+            try:
+                encoded_draft = encode_browser_draft(draft_data)
+            except ValueError:
+                st.session_state["_draft_fingerprint"] = draft_fingerprint
+                st.session_state["_draft_encoded"] = None
+                if (
+                    st.session_state.get("_oversized_draft_fingerprint")
+                    != draft_fingerprint
+                ):
+                    _remove_browser_draft()
+                    st.session_state["_oversized_draft_fingerprint"] = (
+                        draft_fingerprint
+                    )
+                st.warning(
+                    "This draft is larger than 8 KB, so it is not being stored "
+                    "in the browser. The form still works until you leave it."
+                )
+            else:
+                st.session_state["_draft_fingerprint"] = draft_fingerprint
+                st.session_state["_draft_encoded"] = encoded_draft
+                storage_write_succeeded = _write_browser_draft(encoded_draft)
+                if storage_write_succeeded is False:
+                    st.warning(
+                        "Browser storage is unavailable. The draft will not "
+                        "be restored if you close or reload this page."
+                    )
+    elif ready and not storage_available and not reset_after_save:
+        st.warning(
+            "Browser storage is unavailable. The draft will not be restored "
+            "if you close or reload this page."
+        )
+
+    title = st.text_input("Decision title", key="decision_title")
+    decision_date = st.date_input("Decision date", key="decision_date")
+    reason = st.text_area("Why was this decision made?", key="decision_reason")
+    include_investment = st.checkbox(
+        "Record an investment amount", key="decision_include_investment"
+    )
+    investment = (
+        st.number_input(
+            "Investment (INR)",
+            min_value=0.0,
+            step=100.0,
+            key="decision_investment_inr",
+        )
+        if include_investment
+        else None
+    )
+    expected_metric_name = st.text_input(
+        "Expected metric name", key="decision_metric_name"
+    )
+    expected_value = st.number_input(
+        "Expected value",
+        step=1.0,
+        format="%.4f",
+        key="decision_expected_value",
+    )
+    unit = st.text_input(
+        "Unit (for example, orders or percent)", key="decision_unit"
+    )
+    duration_days = st.number_input(
+        "How many days until this is reviewed?",
+        min_value=1,
+        step=1,
+        key="decision_duration_days",
+    )
+    include_confidence = st.checkbox(
+        "Record confidence", key="decision_include_confidence"
+    )
+    confidence = (
+        st.slider(
+            "Confidence (0 to 100)",
+            min_value=0,
+            max_value=100,
+            key="decision_confidence",
+        )
+        if include_confidence
+        else None
+    )
+    assumptions_text = st.text_area(
+        "Assumptions (one per line)",
+        help="Enter at least one assumption.",
+        key="decision_assumptions",
+    )
+    success_checks_text = st.text_area(
+        "Success checks (one per line, same order as assumptions)",
+        key="decision_success_checks",
+    )
+    risks_text = st.text_area(
+        "Known risks (optional, one per line)", key="decision_known_risks"
+    )
+
+    if st.session_state.get("_decision_saved_notice"):
+        st.success(st.session_state.pop("_decision_saved_notice"))
+    submitted = st.button("Save decision")
     if not submitted:
         return
 
@@ -526,7 +976,15 @@ def _save_new_decision_form() -> None:
             "file is writable."
         )
         return
-    st.success(f"Decision saved (record {decision_id}). Original details are read-only.")
+    _remove_browser_draft()
+    st.session_state["_reset_decision_form"] = True
+    st.session_state["_decision_draft_loaded"] = True
+    st.session_state["_draft_fingerprint"] = None
+    st.session_state["_draft_encoded"] = None
+    st.session_state["_decision_saved_notice"] = (
+        f"Decision saved (record {decision_id}). Original details are read-only."
+    )
+    st.rerun()
 
 
 def _display_pending_ai_analyses() -> None:
@@ -557,26 +1015,37 @@ def _display_pending_ai_analyses() -> None:
 
 
 def _try_generate_analysis(decision: dict[str, Any]) -> None:
-    try:
-        analysis = generate_ai_analysis(decision)
-        save_ai_analysis(decision["id"], analysis)
-    except GeminiAnalysisError as error:
-        st.warning(str(error))
-    except (APIError, RequestError, TimeoutError, OSError):
-        logger.error("Gemini analysis request failed.")
-        st.error(
-            "Gemini could not complete the analysis. Check the API key, "
-            "model name, and network connection."
-        )
-    except sqlite3.Error:
-        logger.error("Could not save AI analysis to the local database.")
-        st.error("The analysis was generated but could not be saved.")
-    else:
-        st.success("AI analysis saved. Find it in the History tab.")
+    with st.spinner("Gemini is reviewing the recorded decision and outcome..."):
+        try:
+            analysis = generate_ai_analysis(decision)
+            save_ai_analysis(decision["id"], analysis)
+        except GeminiAnalysisError as error:
+            st.warning(str(error))
+        except APIError as error:
+            logger.error(
+                "Gemini API returned HTTP %s (%s).", error.code, error.status
+            )
+            st.error(gemini_api_error_message(error))
+        except (RequestError, TimeoutError, OSError):
+            logger.error("Gemini analysis request failed due to a network error.")
+            st.error(
+                "Gemini could not be reached. Check your internet connection "
+                "and try generating the analysis again."
+            )
+        except sqlite3.Error:
+            logger.error("Could not save AI analysis to the local database.")
+            st.error("The analysis was generated but could not be saved.")
+        else:
+            st.success("AI analysis saved. Find it in the History tab.")
 
 
 def _add_outcome_tab() -> None:
     st.subheader("Record an outcome")
+    st.caption(
+        "Saving an outcome asks Gemini to review the recorded evidence. If "
+        "that request fails, the outcome is still saved and you can retry "
+        "with Generate AI analysis below."
+    )
     try:
         pending = list_decisions_without_outcomes()
     except sqlite3.Error:
@@ -663,7 +1132,7 @@ def _add_outcome_tab() -> None:
 def _history_tab() -> None:
     st.subheader("Decision history")
     try:
-        decisions = list_decisions()
+        decisions = get_history_decisions()
     except sqlite3.Error:
         logger.error("Could not read the local decision history.")
         st.error("The history could not be loaded from the local database.")
@@ -721,12 +1190,187 @@ def _history_tab() -> None:
                     )
 
 
+def _apply_ui_theme() -> None:
+    st.markdown(
+        """
+        <style>
+        :root {
+            color-scheme: light;
+        }
+        .stApp {
+            background: #f3f6fa;
+            color: #172536;
+        }
+        [data-testid="stSidebar"] {
+            background: #0b3455;
+        }
+        [data-testid="stSidebar"] * {
+            color: #e9f2fb;
+        }
+        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
+            color: #b8cce0;
+        }
+        [data-testid="stSidebar"] hr {
+            border-color: #31516d;
+        }
+        [data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
+            color: #a9c1d8;
+        }
+        .block-container {
+            max-width: 1440px;
+            padding-top: 2.25rem;
+            padding-bottom: 3rem;
+        }
+        .brand-lockup {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            margin: 0.25rem 0 0.5rem;
+        }
+        .brand-mark {
+            display: grid;
+            width: 2.5rem;
+            height: 2.5rem;
+            place-items: center;
+            border-radius: 0.75rem;
+            background: #ffffff;
+            color: #0b3455 !important;
+            font-size: 1rem;
+            font-weight: 800;
+        }
+        .brand-name {
+            color: #ffffff;
+            font-size: 1rem;
+            font-weight: 700;
+            line-height: 1.25;
+        }
+        .brand-caption {
+            color: #b8cce0;
+            font-size: 0.75rem;
+            margin-top: 0.2rem;
+        }
+        .sidebar-label {
+            color: #9fb9d1;
+            font-size: 0.7rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            margin: 1.25rem 0 0.75rem;
+        }
+        .workflow-step {
+            display: flex;
+            align-items: center;
+            gap: 0.65rem;
+            margin: 0.75rem 0;
+            color: #e9f2fb;
+            font-size: 0.9rem;
+        }
+        .workflow-number {
+            color: #91b9de;
+            font-size: 0.72rem;
+            font-weight: 700;
+        }
+        .page-eyebrow,
+        .section-eyebrow {
+            color: #3977aa;
+            font-size: 0.72rem;
+            font-weight: 750;
+            letter-spacing: 0.12em;
+            margin-bottom: 0.45rem;
+        }
+        .page-heading {
+            color: #14263a;
+            font-size: clamp(1.8rem, 3vw, 2.35rem);
+            font-weight: 750;
+            letter-spacing: -0.04em;
+            line-height: 1.15;
+        }
+        .page-description {
+            color: #607287;
+            font-size: 1rem;
+            margin-top: 0.65rem;
+        }
+        [data-testid="stWidgetLabel"] {
+            color: #465a70;
+        }
+        [data-testid="stTabs"] [role="tablist"] {
+            gap: 0.35rem;
+            border-bottom: 1px solid #dbe3ec;
+            margin: 1.75rem 0 1.25rem;
+        }
+        [data-testid="stTabs"] button[role="tab"] {
+            color: #62758a;
+            font-size: 0.92rem;
+            font-weight: 600;
+            padding: 0.75rem 1rem;
+        }
+        [data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
+            color: #0878c9;
+            border-bottom: 3px solid #0878c9;
+        }
+        [data-testid="stVerticalBlockBorderWrapper"] {
+            background: #ffffff;
+            border: 1px solid #dfe6ee;
+            border-radius: 0.85rem;
+            box-shadow: 0 3px 14px rgba(27, 54, 82, 0.035);
+        }
+        [data-testid="stExpander"] {
+            background: #ffffff;
+            border: 1px solid #dfe6ee;
+            border-radius: 0.75rem;
+        }
+        .stButton > button,
+        [data-testid="stFormSubmitButton"] > button {
+            min-height: 2.7rem;
+            border: 1px solid #0878c9;
+            border-radius: 0.55rem;
+            background: #0878c9;
+            color: #ffffff;
+            font-weight: 650;
+            transition: background 120ms ease, border-color 120ms ease;
+        }
+        .stButton > button:hover,
+        [data-testid="stFormSubmitButton"] > button:hover {
+            border-color: #0566ad;
+            background: #0566ad;
+            color: #ffffff;
+        }
+        [data-testid="stTextInput"] input,
+        [data-testid="stNumberInput"] input,
+        [data-testid="stDateInput"] input,
+        [data-testid="stTextArea"] textarea {
+            background: #ffffff !important;
+            border-color: #ced8e3 !important;
+            color: #172536 !important;
+            border-radius: 0.5rem !important;
+        }
+        [data-baseweb="select"] > div {
+            border-radius: 0.5rem !important;
+        }
+        [data-testid="stAlert"] {
+            border-radius: 0.65rem;
+        }
+        @media (max-width: 720px) {
+            .block-container {
+                padding: 1.25rem 1rem 2rem;
+            }
+            [data-testid="stTabs"] button[role="tab"] {
+                padding: 0.65rem 0.55rem;
+                font-size: 0.82rem;
+            }
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def main() -> None:
     st.set_page_config(
         page_title="AI Decision Justification Tracker",
         page_icon="📊",
         layout="wide",
     )
+    _apply_ui_theme()
     try:
         initialize_database()
     except sqlite3.Error:
@@ -737,20 +1381,67 @@ def main() -> None:
         )
         st.stop()
 
-    st.title("AI Decision Justification Tracker")
-    st.caption(
-        "Review past decisions by comparing expected and actual results. "
-        "This app does not predict outcomes."
+    with st.sidebar:
+        st.markdown(
+            """
+            <div class="brand-lockup">
+                <div class="brand-mark">DT</div>
+                <div>
+                    <div class="brand-name">Decision Tracker</div>
+                    <div class="brand-caption">Learn from what you decide</div>
+                </div>
+            </div>
+            <div class="sidebar-label">YOUR WORKFLOW</div>
+            <div class="workflow-step">
+                <span class="workflow-number">01</span> Record a decision
+            </div>
+            <div class="workflow-step">
+                <span class="workflow-number">02</span> Measure the outcome
+            </div>
+            <div class="workflow-step">
+                <span class="workflow-number">03</span> Review the evidence
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        st.divider()
+        st.caption("Your records stay in your local database.")
+
+    st.markdown(
+        """
+        <div class="page-eyebrow">DECISION WORKSPACE</div>
+        <div class="page-heading">Make better decisions with evidence.</div>
+        <div class="page-description">
+            Capture your reasoning, compare outcomes, and turn experience into
+            learning. This app does not predict outcomes.
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
     new_tab, outcome_tab, history_tab = st.tabs(
         ["New decision", "Add outcome", "History"]
     )
     with new_tab:
-        _save_new_decision_form()
+        st.markdown(
+            '<div class="section-eyebrow">01 / CAPTURE</div>',
+            unsafe_allow_html=True,
+        )
+        with st.container(border=True):
+            _save_new_decision_form()
     with outcome_tab:
-        _add_outcome_tab()
+        st.markdown(
+            '<div class="section-eyebrow">02 / MEASURE</div>',
+            unsafe_allow_html=True,
+        )
+        with st.container(border=True):
+            _add_outcome_tab()
     with history_tab:
-        _history_tab()
+        st.markdown(
+            '<div class="section-eyebrow">03 / LEARN</div>',
+            unsafe_allow_html=True,
+        )
+        with st.container(border=True):
+            _history_tab()
 
 
 if __name__ == "__main__":

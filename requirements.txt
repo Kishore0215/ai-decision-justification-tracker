@@ -2,4 +2,5 @@ streamlit
 google-genai
 httpx2
 python-dotenv
+streamlit-js-eval==1.0.0
 pytest
